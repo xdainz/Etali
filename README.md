@@ -4,19 +4,22 @@ A simple CLI tool for the Scryfall API.
 
 ## 🚀 Install
 
-### Prebuilt binary
-
-Download the binary for your system from the
-[latest release](https://github.com/xdainz/Etali/releases/latest)
-(Linux x86_64, macOS Apple Silicon, Windows x86_64) and put it on your PATH:
+### Linux / macOS
 
 ```bash
-# Linux
-curl -Lo ~/.local/bin/etali https://github.com/xdainz/Etali/releases/latest/download/etali-linux-x86_64
-chmod +x ~/.local/bin/etali
+curl -fsSL https://raw.githubusercontent.com/xdainz/Etali/main/install.sh | sh
 ```
 
-Update it later with:
+Installs the latest release to `~/.local/bin` (set `INSTALL_DIR` to change it).
+Prebuilt binaries are available for Linux x86_64 and macOS Apple Silicon.
+
+### Windows
+
+```powershell
+powershell -c "irm https://raw.githubusercontent.com/xdainz/Etali/main/install.ps1 | iex"
+```
+
+Update later with:
 
 ```bash
 etali --update
