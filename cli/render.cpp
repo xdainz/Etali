@@ -24,6 +24,14 @@ int display_width(const std::string &s) {
     return width;
 }
 
+// Byte offset where column `cols` of a UTF-8 string starts (s.size() if it's shorter)
+size_t byte_offset(const std::string &s, int cols) {
+    for (size_t i = 0; i < s.size(); ++i) {
+        if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80 && cols-- == 0) return i;
+    }
+    return s.size();
+}
+
 std::string repeat(const std::string &s, int n) {
     std::string out;
     for (int i = 0; i < n; ++i) out += s;
@@ -54,6 +62,12 @@ std::vector<std::string> wrap(const std::string &text, int width) {
             if (!line.empty() && display_width(line) + 1 + display_width(word) > width) {
                 lines.push_back(line);
                 line.clear();
+            }
+            // a word wider than the line is split into line-sized pieces
+            while (display_width(word) > width) {
+                size_t cut = byte_offset(word, width);
+                lines.push_back(word.substr(0, cut));
+                word.erase(0, cut);
             }
             line += (line.empty() ? "" : " ") + word;
         }
@@ -90,9 +104,14 @@ public:
 
     // ╭─ Name ──────── {2}{R} ─╮
     void title(const std::string &left, const std::string &right, const std::string &name, const std::string &cost) {
-        int used = 6 + display_width(name) + (cost.empty() ? 0 : display_width(cost) + 2);
-        int fill = std::max(1, width - used);
-        std::string line = paint(left + "─ ", border_sgr) + paint(name, "1") +
+        int cost_width = cost.empty() ? 0 : display_width(cost) + 2;
+        // names too long for the box are cut with "…", keeping at least one ─ of fill
+        int max_name = std::max(1, width - 7 - cost_width);
+        std::string shown = display_width(name) > max_name
+                                ? name.substr(0, byte_offset(name, max_name - 1)) + "…"
+                                : name;
+        int fill = std::max(1, width - 6 - display_width(shown) - cost_width);
+        std::string line = paint(left + "─ ", border_sgr) + paint(shown, "1") +
                            paint(" " + repeat("─", fill), border_sgr);
         if (!cost.empty()) line += " " + symbols(cost) + " ";
         lines.push_back(line + paint("─" + right, border_sgr));

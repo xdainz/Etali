@@ -13,7 +13,8 @@
 #ifdef _WIN32
 #define popen _popen
 #define pclose _pclose
-const char* DEFAULT_PAGER = "more";
+// no default pager: `more` garbles colors and box drawing, and the terminal has scrollback
+const char* DEFAULT_PAGER = nullptr;
 #else
 #include <sys/wait.h>
 const char* DEFAULT_PAGER = "less";
@@ -30,23 +31,24 @@ void print_version() {
     std::cout << "Etali v" << VERSION << std::endl;
 }
 
-// Shows long output through $PAGER (or less/more). Prints directly when
-// stdout is not a terminal, or when the pager can't be started.
+// Shows long output through $PAGER (or less). Prints directly when stdout is
+// not a terminal, when there's no pager (Windows without $PAGER), or when the
+// pager can't be started.
 void show_paged(const std::string &data) {
-    if (!stdout_is_tty()) {
+    const char* env_pager = std::getenv("PAGER");
+    const char* pager = (env_pager && *env_pager) ? env_pager : DEFAULT_PAGER;
+
+    if (!stdout_is_tty() || !pager) {
         std::cout << data;
         return;
     }
-
-    const char* env_pager = std::getenv("PAGER");
-    std::string pager = (env_pager && *env_pager) ? env_pager : DEFAULT_PAGER;
 
 #ifndef _WIN32
     // like git: -F exit if it fits on one screen, -R keep colors, -X don't clear the screen
     setenv("LESS", "FRX", 0);
 #endif
 
-    FILE* p = popen(pager.c_str(), "w");
+    FILE* p = popen(pager, "w");
     if (!p) {
         std::cout << data;
         return;
