@@ -16,7 +16,7 @@ Prebuilt binaries are available for Linux x86_64 and macOS Apple Silicon.
 ### Windows
 
 ```powershell
-powershell -c "irm https://raw.githubusercontent.com/xdainz/Etali/main/install.ps1 | iex"
+irm https://raw.githubusercontent.com/xdainz/Etali/main/install.ps1 | iex
 ```
 
 Update later with:
