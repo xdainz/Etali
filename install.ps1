@@ -35,6 +35,27 @@ if ($sums) {
     }
 }
 
+# checked if minisign is installed; older releases have no signatures
+if (Get-Command minisign -ErrorAction SilentlyContinue) {
+    $pubkey = 'RWSxOeW8+qSen2qjsMZ0NXdG0tIvzPWy5BsNyoY14RyJBY/T86fAa+n2'
+    $sig = "$tmp.minisig"
+    try {
+        Invoke-WebRequest -UseBasicParsing -OutFile $sig -Uri "$base/$asset.minisig"
+    } catch {
+        $sig = $null
+        Write-Host 'note: this release has no signature, skipping signature verification'
+    }
+    if ($sig) {
+        & minisign -Vm $tmp -x $sig -P $pubkey -q
+        $ok = $LASTEXITCODE -eq 0
+        Remove-Item -Force $sig
+        if (-not $ok) {
+            Remove-Item -Force $tmp
+            throw "invalid signature for $asset"
+        }
+    }
+}
+
 try { $version = & $tmp --version } catch { $version = $null }
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '^Etali v') {
     Remove-Item -Force $tmp
