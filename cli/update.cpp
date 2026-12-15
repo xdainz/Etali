@@ -1,5 +1,6 @@
 #include "update.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -13,13 +14,23 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#define popen _popen
-#define pclose _pclose
-#elif defined(__APPLE__)
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+#ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
 
 namespace fs = std::filesystem;
+
+// Only binaries published on the project's GitHub releases are installed.
+// Overridable at build time for testing the updater against a local server.
+#ifndef ETALI_DOWNLOAD_PREFIX
+#define ETALI_DOWNLOAD_PREFIX "https://github.com/xdainz/Etali/releases/download/"
+#endif
 
 // Release asset for this platform, as named in .github/workflows/release.yml
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
@@ -39,6 +50,35 @@ static std::vector<int> parse_version(const std::string &version) {
     std::string part;
     while (std::getline(ss, part, '.')) parts.push_back(std::atoi(part.c_str()));
     return parts;
+}
+
+// "1.10.2": dot-separated numbers of at most 9 digits each
+static bool valid_version(const std::string &version) {
+    std::istringstream ss(version);
+    std::string part;
+    int parts = 0;
+    while (std::getline(ss, part, '.')) {
+        if (part.empty() || part.size() > 9 ||
+            part.find_first_not_of("0123456789") != std::string::npos) return false;
+        parts++;
+    }
+    return parts > 0 && version.back() != '.';
+}
+
+// Server-provided text without control characters, safe to print to a terminal
+static std::string printable(std::string text) {
+    text.erase(std::remove_if(text.begin(), text.end(),
+                              [](unsigned char c) { return c < 0x20 || c == 0x7F; }),
+               text.end());
+    return text;
+}
+
+// Only URLs under ETALI_DOWNLOAD_PREFIX, with no "..", query string or escapes after it
+static bool valid_download_url(const std::string &url) {
+    const std::string prefix = ETALI_DOWNLOAD_PREFIX;
+    return url.rfind(prefix, 0) == 0 && url.find("..") == std::string::npos &&
+           url.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-/",
+                                 prefix.size()) == std::string::npos;
 }
 
 // Absolute path of the running binary, with symlinks resolved
@@ -69,12 +109,41 @@ static fs::path executable_path() {
 // Output of `<binary> --version`
 static std::string version_output(const fs::path &binary) {
 #ifdef _WIN32
-    std::string command = "\"" + binary.string() + "\" --version";
+    // run it directly rather than through cmd.exe, which mangles paths containing & ^ % ...
+    SECURITY_ATTRIBUTES sa = {sizeof sa, nullptr, TRUE};
+    HANDLE read_end, write_end;
+    if (!CreatePipe(&read_end, &write_end, &sa, 0)) return "";
+    SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si = {};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = write_end;
+    si.hStdError = write_end;
+    PROCESS_INFORMATION pi = {};
+    // Windows paths can't contain '"', so quoting is enough for CommandLineToArgvW
+    std::wstring command = L"\"" + binary.wstring() + L"\" --version";
+    BOOL started = CreateProcessW(binary.c_str(), &command[0], nullptr, nullptr, TRUE,
+                                  CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(write_end);
+    if (!started) {
+        CloseHandle(read_end);
+        return "";
+    }
+    std::string output;
+    char buf[256];
+    DWORD n;
+    while (ReadFile(read_end, buf, sizeof buf, &n, nullptr) && n > 0) output.append(buf, n);
+    CloseHandle(read_end);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return output;
 #else
     std::string escaped;
     for (char c : binary.string()) escaped += c == '\'' ? std::string("'\\''") : std::string(1, c);
     std::string command = "'" + escaped + "' --version 2>&1";
-#endif
     FILE *p = popen(command.c_str(), "r");
     if (!p) return "";
     std::string output;
@@ -82,7 +151,23 @@ static std::string version_output(const fs::path &binary) {
     while (fgets(buf, sizeof buf, p)) output += buf;
     pclose(p);
     return output;
+#endif
 }
+
+#ifndef _WIN32
+static bool write_all(int fd, const std::string &data) {
+    size_t done = 0;
+    while (done < data.size()) {
+        ssize_t n = write(fd, data.data() + done, data.size() - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        done += (size_t)n;
+    }
+    return true;
+}
+#endif
 
 #ifdef _WIN32
 static const char *PERMISSION_HINT = "try running it as administrator";
@@ -106,7 +191,7 @@ int self_update() {
         return 1;
     }
     if (!release["tag_name"].isString()) {
-        std::string message = release["message"].asString();
+        std::string message = release["message"].isString() ? printable(release["message"].asString()) : "";
         if (message == "Not Found") {
             std::cerr << "error: no etali release has been published yet" << std::endl;
         } else {
@@ -118,6 +203,10 @@ int self_update() {
 
     std::string latest = release["tag_name"].asString();
     if (!latest.empty() && latest[0] == 'v') latest.erase(0, 1);
+    if (!valid_version(latest)) {
+        std::cerr << "error: unexpected release version from GitHub: " << printable(latest) << std::endl;
+        return 1;
+    }
 
     if (parse_version(latest) <= parse_version(VERSION)) {
         std::cout << "etali is up to date (v" << VERSION << ")" << std::endl;
@@ -131,11 +220,21 @@ int self_update() {
     }
 
     std::string url;
-    for (const auto &asset : release["assets"]) {
-        if (asset["name"].asString() == ASSET) url = asset["browser_download_url"].asString();
+    const Json::Value &assets = release["assets"];
+    if (assets.isArray()) {
+        for (const auto &asset : assets) {
+            if (asset.isObject() && asset["name"].isString() && asset["name"].asString() == ASSET &&
+                asset["browser_download_url"].isString()) {
+                url = asset["browser_download_url"].asString();
+            }
+        }
     }
     if (url.empty()) {
         std::cerr << "error: release v" << latest << " has no " << ASSET << " binary" << std::endl;
+        return 1;
+    }
+    if (!valid_download_url(url)) {
+        std::cerr << "error: release v" << latest << " has an unexpected download URL: " << printable(url) << std::endl;
         return 1;
     }
 
@@ -145,12 +244,19 @@ int self_update() {
         return 1;
     }
 
+#if defined(__linux__) || defined(__APPLE__)
+    // these locations belong to a package manager (Homebrew/Linuxbrew keep binaries in a Cellar)
+    std::string path = exe.string();
+    bool managed = path.find("/Cellar/") != std::string::npos;
 #ifdef __linux__
-    // /usr/bin belongs to the package manager (e.g. the AUR package)
-    std::string dir = exe.parent_path().string();
-    if (dir == "/usr/bin" || dir == "/bin") {
-        std::cerr << "error: etali was installed by your package manager (" << exe.string() << ")" << std::endl
-                  << "  update it with your package manager instead, e.g.: yay -Syu etali" << std::endl;
+    if (path.rfind("/usr/", 0) == 0 && path.rfind("/usr/local/", 0) != 0) managed = true;
+    for (const char *dir : {"/bin/", "/sbin/", "/nix/", "/snap/"}) {
+        if (path.rfind(dir, 0) == 0) managed = true;
+    }
+#endif
+    if (managed) {
+        std::cerr << "error: etali was installed by your package manager (" << path << ")" << std::endl
+                  << "  update it with your package manager instead" << std::endl;
         return 1;
     }
 #endif
@@ -159,28 +265,54 @@ int self_update() {
 
     std::string binary;
     if (!download(url, binary)) {
-        std::cerr << "error: could not download " << url << std::endl;
+        std::cerr << "error: could not download " << printable(url) << std::endl;
         return 1;
     }
 
     // written next to the current binary, so the final rename stays on one filesystem
-    fs::path tmp = exe.parent_path() / (exe.stem().string() + ".new" + exe.extension().string());
+    fs::path tmp = exe;
+    tmp.replace_extension();
+    tmp += ".new";
+    tmp += exe.extension();
     std::error_code ec;
+#ifdef _WIN32
+    bool written;
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out.write(binary.data(), (std::streamsize)binary.size())) {
-            out.close();
-            fs::remove(tmp, ec);
-            std::cerr << "error: can't write to " << exe.parent_path().string() << std::endl
-                      << "  " << PERMISSION_HINT << std::endl;
-            return 1;
-        }
+        written = (bool)out.write(binary.data(), (std::streamsize)binary.size());
     }
-    fs::permissions(tmp, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
-                             fs::perms::others_read | fs::perms::others_exec, ec);
+    if (written) {
+        fs::permissions(tmp, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                                 fs::perms::others_read | fs::perms::others_exec, ec);
+    } else {
+        fs::remove(tmp, ec);
+    }
+#else
+    // never follow a symlink or reuse a file someone else created at this path
+    const int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+    int fd = open(tmp.c_str(), flags, 0755);
+    if (fd < 0 && errno == EEXIST) {
+        // leftover from an interrupted update
+        fs::remove(tmp, ec);
+        fd = open(tmp.c_str(), flags, 0755);
+    }
+    bool written = fd >= 0;
+    if (written) {
+        written = write_all(fd, binary) && fchmod(fd, 0755) == 0;
+        written = close(fd) == 0 && written;
+        if (!written) fs::remove(tmp, ec);
+    }
+#endif
+    if (!written) {
+        std::cerr << "error: can't write to " << exe.parent_path().u8string() << std::endl
+                  << "  " << PERMISSION_HINT << std::endl;
+        return 1;
+    }
 
     // make sure the new binary runs on this system before replacing anything
-    if (version_output(tmp).find("v" + latest) == std::string::npos) {
+    std::string output = version_output(tmp);
+    while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) output.pop_back();
+    if (output != "Etali v" + latest) {
         fs::remove(tmp, ec);
         std::cerr << "error: the downloaded binary doesn't run on this system, etali was not changed" << std::endl;
         return 1;
@@ -205,7 +337,7 @@ int self_update() {
     if (ec) {
         std::error_code remove_ec;
         fs::remove(tmp, remove_ec);
-        std::cerr << "error: could not replace " << exe.string() << ": " << ec.message() << std::endl
+        std::cerr << "error: could not replace " << exe.u8string() << ": " << ec.message() << std::endl
                   << "  " << PERMISSION_HINT << std::endl;
         return 1;
     }
