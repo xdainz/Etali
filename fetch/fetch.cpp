@@ -1,13 +1,18 @@
 #include "fetch.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 
 const std::string BASE_URL = "https://api.scryfall.com/cards/";
-const std::string USER_AGENT = "Etali/"+ VERSION;
+static const char *USER_AGENT = "Etali/" ETALI_VERSION;
 
-// Overridable at build time for testing the updater against a local server
+// Overridable at build time for testing the updater against a local server,
+// which may be plain http. Otherwise only https is allowed, redirects included.
 #ifndef ETALI_RELEASES_API
 #define ETALI_RELEASES_API "https://api.github.com/repos/xdainz/Etali/releases/latest"
+#define ETALI_PROTOCOLS "https"
+#else
+#define ETALI_PROTOCOLS "http,https"
 #endif
 
 static size_t write_callback(void *contents, size_t size, size_t nmemb, void *userp){
@@ -19,18 +24,28 @@ static size_t write_callback(void *contents, size_t size, size_t nmemb, void *us
 
 // Options shared by every request
 static void set_common_options(CURL *curl){
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT.c_str());
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-#ifndef _WIN32
-    // Release binaries bundle their own OpenSSL, which doesn't know where this
-    // system keeps its CA certificates: use the first bundle that exists.
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, ETALI_PROTOCOLS);
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, ETALI_PROTOCOLS);
+    // CA certificates: libcurl doesn't read SSL_CERT_FILE / CURL_CA_BUNDLE
+    // itself, so honor them here. Otherwise, release binaries for Linux & co
+    // bundle their own OpenSSL, which doesn't know where this system keeps its
+    // CA certificates: use the first bundle that exists. Windows (Schannel) and
+    // macOS (SecTrust) use the OS store, which setting a CA file would disable.
     static const char *ca_bundle = [](){
+        for(const char *var : {"SSL_CERT_FILE", "CURL_CA_BUNDLE"}){
+            const char *path = getenv(var);
+            if(path && *path) return path;
+        }
+#if !defined(_WIN32) && !defined(__APPLE__)
         const char *paths[] = {
             "/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Arch, Fedora
             "/etc/pki/tls/certs/ca-bundle.crt",                  // older Fedora/RHEL
             "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // RHEL/CentOS
             "/etc/ssl/ca-bundle.pem",                            // openSUSE
-            "/etc/ssl/cert.pem",                                 // macOS, Alpine
+            "/etc/ssl/cert.pem",                                 // Alpine
         };
         for(const char *path : paths){
             if(FILE *f = fopen(path, "r")){
@@ -38,10 +53,10 @@ static void set_common_options(CURL *curl){
                 return path;
             }
         }
+#endif
         return (const char*)nullptr;
     }();
     if(ca_bundle) curl_easy_setopt(curl, CURLOPT_CAINFO, ca_bundle);
-#endif
 }
 
 // Performs a GET request. Scryfall error responses (404, 429, ...) are JSON
@@ -60,6 +75,7 @@ static std::string fetch(const std::string &url){
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)32 << 20);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response_body);
 
@@ -95,6 +111,7 @@ bool download(const std::string &url, std::string &body){
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)64 << 20);
     // no total timeout for big files, but give up if it stalls for 30s
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
@@ -107,7 +124,7 @@ bool download(const std::string &url, std::string &body){
     return res == CURLE_OK && status == 200;
 }
 
-// Downloads all images in parallel (multiplexed over one HTTP/2 connection).
+// Downloads all images in parallel.
 // Failed downloads are returned as empty strings.
 std::vector<std::string> fetch_images(const std::vector<std::string> &urls){
     std::vector<std::string> bodies(urls.size());
@@ -122,6 +139,7 @@ std::vector<std::string> fetch_images(const std::vector<std::string> &urls){
         set_common_options(curl);
         curl_easy_setopt(curl, CURLOPT_URL, urls[i].c_str());
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+        curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)16 << 20);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &bodies[i]);
         curl_easy_setopt(curl, CURLOPT_PRIVATE, (void*)i);
