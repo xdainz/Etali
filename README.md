@@ -25,6 +25,11 @@ Update later with:
 etali --update
 ```
 
+Releases are signed with [minisign](https://jedisct1.github.io/minisign/)
+([`minisign.pub`](minisign.pub)). `etali --update` only installs signed
+releases; the install scripts also check the signature when `minisign` is
+installed.
+
 ## 🪛 Build
 
 Requires a C++17 compiler, CMake ≥ 3.16, libcurl and jsoncpp.
@@ -76,5 +81,5 @@ Cards are drawn as colored boxes. In terminals that support the
 skipped inside tmux/screen.
 
 Searches with more than 10 results open in `$PAGER` as text (defaults to
-`less`, or `more` on Windows). When piped (`etali -s goblin > goblins.txt`),
-results are printed as plain text.
+`less`; on Windows only when `$PAGER` is set), up to 1750 results. When piped
+(`etali -s goblin > goblins.txt`), results are printed as plain text.
