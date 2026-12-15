@@ -1,9 +1,18 @@
 name: Release
 
 # Pushing a version tag (e.g. v1.2.0) builds etali for Linux, macOS and Windows
-# and publishes the binaries as a GitHub release, which `etali --update` downloads.
+# and uploads the binaries to a draft GitHub release.
 # The tag must match the version in CMakeLists.txt.
 # Running it manually (Actions tab -> Run workflow) only builds, without releasing.
+#
+# The binaries are signed with minisign locally, since the secret key never
+# goes to CI. `etali --update` refuses releases without signatures, and drafts
+# stay hidden from /releases/latest until published. To release:
+#   git tag vX.Y.Z && git push origin vX.Y.Z      (wait for this workflow)
+#   gh release download vX.Y.Z -p 'etali-*' -D dist
+#   minisign -S -s ~/.minisign/etali.key -m dist/etali-*   (writes dist/<asset>.minisig)
+#   gh release upload vX.Y.Z dist/*.minisig
+#   gh release edit vX.Y.Z --draft=false
 on:
   push:
     tags: ["v*"]
@@ -105,7 +114,8 @@ jobs:
         with:
           subject-path: 'dist/etali-*'
 
-      - name: Publish release
+      # a draft, published by hand once the signatures are uploaded (see the top)
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft

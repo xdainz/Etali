@@ -5,6 +5,8 @@
 set -eu
 
 REPO="xdainz/Etali"
+# minisign key the release binaries are signed with (checked if minisign is installed)
+PUBKEY="RWSxOeW8+qSen2qjsMZ0NXdG0tIvzPWy5BsNyoY14RyJBY/T86fAa+n2"
 
 error() {
     echo "error: $*" >&2
@@ -45,7 +47,8 @@ main() {
 
     tmp="$dir/.etali.download.$$"
     sums="$tmp.sums"
-    trap 'rm -f "$tmp" "$sums"' EXIT INT TERM
+    sig="$tmp.minisig"
+    trap 'rm -f "$tmp" "$sums" "$sig"' EXIT INT TERM
 
     echo "Downloading $asset..."
     download "https://github.com/$REPO/releases/latest/download/$asset" "$tmp" || error "download failed"
@@ -61,6 +64,15 @@ main() {
         [ -n "$expected" ] && [ "${actual%% *}" = "$expected" ] || error "checksum mismatch for $asset"
     else
         echo "note: this release has no SHA256SUMS, skipping checksum verification"
+    fi
+
+    # older releases have no signatures
+    if command -v minisign >/dev/null 2>&1; then
+        if download "https://github.com/$REPO/releases/latest/download/$asset.minisig" "$sig" quiet 2>/dev/null; then
+            minisign -Vm "$tmp" -x "$sig" -P "$PUBKEY" -q || error "invalid signature for $asset"
+        else
+            echo "note: this release has no signature, skipping signature verification"
+        fi
     fi
     chmod 755 "$tmp"
 

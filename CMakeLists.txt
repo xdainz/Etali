@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(etali VERSION 1.2.0 LANGUAGES CXX)
+project(etali VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,9 +35,12 @@ add_executable(etali
     cli/help.cpp
     cli/render.cpp
     cli/term.cpp
+    cli/signature.cpp
     cli/update.cpp
     fetch/fetch.cpp
     parse/parse_json.cpp
+    third_party/monocypher/monocypher.c
+    third_party/monocypher/monocypher-ed25519.c
 )
 
 target_compile_definitions(etali PRIVATE ETALI_VERSION="${PROJECT_VERSION}")

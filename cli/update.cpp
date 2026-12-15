@@ -10,6 +10,7 @@
 #include <vector>
 #include <json/json.h>
 #include "help.hpp"
+#include "signature.hpp"
 #include "../fetch/fetch.hpp"
 
 #ifdef _WIN32
@@ -30,6 +31,12 @@ namespace fs = std::filesystem;
 // Overridable at build time for testing the updater against a local server.
 #ifndef ETALI_DOWNLOAD_PREFIX
 #define ETALI_DOWNLOAD_PREFIX "https://github.com/xdainz/Etali/releases/download/"
+#endif
+
+// minisign key that release binaries are signed with (minisign.pub). Only
+// binaries with a valid <asset>.minisig signature from it are installed.
+#ifndef ETALI_PUBLIC_KEY
+#define ETALI_PUBLIC_KEY "RWSxOeW8+qSen2qjsMZ0NXdG0tIvzPWy5BsNyoY14RyJBY/T86fAa+n2"
 #endif
 
 // Release asset for this platform, as named in .github/workflows/release.yml
@@ -219,23 +226,30 @@ int self_update() {
         return 1;
     }
 
-    std::string url;
+    const std::string sig_asset = std::string(ASSET) + ".minisig";
+    std::string url, sig_url;
     const Json::Value &assets = release["assets"];
     if (assets.isArray()) {
         for (const auto &asset : assets) {
-            if (asset.isObject() && asset["name"].isString() && asset["name"].asString() == ASSET &&
-                asset["browser_download_url"].isString()) {
-                url = asset["browser_download_url"].asString();
-            }
+            if (!asset.isObject() || !asset["name"].isString() || !asset["browser_download_url"].isString()) continue;
+            if (asset["name"].asString() == ASSET) url = asset["browser_download_url"].asString();
+            if (asset["name"].asString() == sig_asset) sig_url = asset["browser_download_url"].asString();
         }
     }
     if (url.empty()) {
         std::cerr << "error: release v" << latest << " has no " << ASSET << " binary" << std::endl;
         return 1;
     }
-    if (!valid_download_url(url)) {
-        std::cerr << "error: release v" << latest << " has an unexpected download URL: " << printable(url) << std::endl;
+    if (sig_url.empty()) {
+        std::cerr << "error: release v" << latest << " has no signature (" << sig_asset << "), etali was not changed"
+                  << std::endl;
         return 1;
+    }
+    for (const std::string &u : {url, sig_url}) {
+        if (!valid_download_url(u)) {
+            std::cerr << "error: release v" << latest << " has an unexpected download URL: " << printable(u) << std::endl;
+            return 1;
+        }
     }
 
     fs::path exe = executable_path();
@@ -263,9 +277,14 @@ int self_update() {
 
     std::cout << "Updating etali v" << VERSION << " -> v" << latest << "..." << std::endl;
 
-    std::string binary;
-    if (!download(url, binary)) {
-        std::cerr << "error: could not download " << printable(url) << std::endl;
+    std::string binary, signature;
+    if (!download(url, binary) || !download(sig_url, signature)) {
+        std::cerr << "error: could not download v" << latest << " from GitHub" << std::endl;
+        return 1;
+    }
+    // checked before the binary is written to disk or run
+    if (!verify_minisign(binary, signature, ETALI_PUBLIC_KEY)) {
+        std::cerr << "error: the signature of the downloaded binary is not valid, etali was not changed" << std::endl;
         return 1;
     }
 
