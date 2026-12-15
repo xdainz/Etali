@@ -90,14 +90,15 @@ std::string image_url(const ScryfallCard &card, const std::string &size) {
 std::vector<Image> load_images(const std::vector<ScryfallCard> &cards) {
     // JPEGs are ~10x smaller than Scryfall's PNGs. "normal" is 488px wide,
     // use "large" (672px) when the image covers more pixels than that.
-    std::string size = term_size().cell_w * IMAGE_COLS > 488 ? "large" : "normal";
+    int width = term_size().cell_w * IMAGE_COLS;
+    std::string size = width > 488 ? "large" : "normal";
 
     std::vector<std::string> urls;
     for (const auto &card : cards) urls.push_back(image_url(card, size));
     std::vector<std::string> data = fetch_images(urls);
 
     std::vector<Image> images(cards.size());
-    for (size_t i = 0; i < cards.size(); ++i) decode_image(data[i], images[i]);
+    for (size_t i = 0; i < cards.size(); ++i) decode_image(data[i], images[i], width);
     return images;
 }
 
@@ -117,7 +118,9 @@ void print_card(const ScryfallCard &card, const Image &image) {
     // rows needed to keep the image's aspect ratio (assume 1:2 cells if unknown)
     int cell_w = term.cell_w > 0 ? term.cell_w : 1;
     int cell_h = term.cell_h > 0 ? term.cell_h : 2;
-    int img_rows = (int)((long long)IMAGE_COLS * cell_w * img_h / ((long long)img_w * cell_h)) + 1;
+    long long rows = (long long)IMAGE_COLS * cell_w * img_h / ((long long)img_w * cell_h) + 1;
+    // don't let images with an extreme aspect ratio take thousands of rows
+    int img_rows = (int)std::min(rows, 4LL * IMAGE_COLS);
 
     int available = term.cols - IMAGE_COLS - 2;
     bool side_by_side = available >= 40;
@@ -198,6 +201,7 @@ std::string clean_search(const std::string &query){
 }
 
 int main(int argc, char* argv[]) {
+    curl_global_init(CURL_GLOBAL_DEFAULT);
     term_init();
     remove_old_binary();
 
@@ -232,17 +236,17 @@ int main(int argc, char* argv[]) {
 
     } else if(command == "-s" || command == "--search"){
         if (args.size() < 2){
-            std::cout << "error: missing args" << std::endl << "  try: etali --help";
+            std::cerr << "error: missing args" << std::endl << "  try: etali --help" << std::endl;
             return 1;
         } else if (args.size() > 2){
-            std::cout << "error: too many args" << std::endl << "  usage: use quotes when your query has many args";
+            std::cerr << "error: too many args" << std::endl << "  usage: use quotes when your query has many args" << std::endl;
             return 1;
         } else {
             return print_search(clean_search(args[1]), images);
         }
 
     } else {
-        std::cout << "error: invalid option '"<< command << "'" << std::endl;
+        std::cerr << "error: invalid option '"<< command << "'" << std::endl;
         return 1;
     }
     
