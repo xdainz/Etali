@@ -4,7 +4,6 @@
 #include <string>
 #include <vector>
 #include <map>
-#include <sstream>
 #include <json/json.h>
 
 struct CardFace {
@@ -18,6 +17,7 @@ struct CardFace {
     std::vector<std::string> color_indicator;
     std::string power;
     std::string toughness;
+    std::string loyalty;
     std::string artist;
     std::string artist_id;
     std::string illustration_id;
@@ -40,6 +40,10 @@ struct ScryfallCard {
     std::string type_line;
     std::string oracle_text;
     std::string mana_cost;
+    std::string flavor_text;
+    std::string power;
+    std::string toughness;
+    std::string loyalty;
     std::vector<std::string> colors;
     std::vector<std::string> color_identity;
     
@@ -68,6 +72,7 @@ static CardFace parse_card_face(const Json::Value &f){
     if(f.isMember("flavor_text")) face.flavor_text = f["flavor_text"].asString();
     if(f.isMember("power")) face.power = f["power"].asString();
     if(f.isMember("toughness")) face.toughness = f["toughness"].asString();
+    if(f.isMember("loyalty")) face.loyalty = f["loyalty"].asString();
     if(f.isMember("artist")) face.artist = f["artist"].asString();
     if(f.isMember("artist_id")) face.artist_id = f["artist_id"].asString();
     if(f.isMember("illustration_id")) face.illustration_id = f["illustration_id"].asString();
@@ -102,6 +107,10 @@ static ScryfallCard parse_card(const Json::Value &v){
     if(v.isMember("type_line")) c.type_line = v["type_line"].asString();
     if(v.isMember("oracle_text")) c.oracle_text = v["oracle_text"].asString();
     if(v.isMember("mana_cost")) c.mana_cost = v["mana_cost"].asString();
+    if(v.isMember("flavor_text")) c.flavor_text = v["flavor_text"].asString();
+    if(v.isMember("power")) c.power = v["power"].asString();
+    if(v.isMember("toughness")) c.toughness = v["toughness"].asString();
+    if(v.isMember("loyalty")) c.loyalty = v["loyalty"].asString();
     if(v.isMember("set")) c.set = v["set"].asString();
     if(v.isMember("set_name")) c.set_name = v["set_name"].asString();
     if(v.isMember("collector_number")) c.collector_number = v["collector_number"].asString();
@@ -141,36 +150,6 @@ static ScryfallCard parse_card(const Json::Value &v){
     }
 
     return c;
-}
-
-static std::string card_to_string(const ScryfallCard &c){
-    std::ostringstream ss;
-    ss << "Name: " << c.name << std::endl;
-    ss << "Type: " << c.type_line << std::endl;
-    ss << "Mana Cost: " << c.mana_cost << "  CMC: " << c.cmc << std::endl;
-    if(!c.colors.empty()){
-        ss << "Color Identity: ";
-        for(size_t i=0;i<c.colors.size();++i){ if(i) ss << ", "; ss << c.colors[i]; }
-        ss << std::endl;
-    }
-    
-    // Handle multi-faced cards
-    if(!c.card_faces.empty()){
-        for(size_t i=0; i<c.card_faces.size(); ++i){
-            const CardFace &face = c.card_faces[i];
-            ss << "\n--- Face " << (i+1) << ": " << face.name << " ---" << std::endl;
-            if(!face.type_line.empty()) ss << "Type: " << face.type_line << std::endl;
-            if(!face.mana_cost.empty()) ss << "Mana Cost: " << face.mana_cost << std::endl;
-            if(!face.power.empty() && !face.toughness.empty())
-                ss << "P/T: " << face.power << "/" << face.toughness << std::endl;
-            if(!face.oracle_text.empty()) ss << "Oracle: " << face.oracle_text << std::endl;
-        }
-    } else if(!c.oracle_text.empty()){
-        ss << "Oracle: " << c.oracle_text << std::endl;
-    }
-    
-    ss << "Set: " << c.set_name << " (" << c.set << ")" << " #" << c.collector_number;
-    return ss.str();
 }
 
 #endif

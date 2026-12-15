@@ -1,0 +1,92 @@
+name: Release
+
+# Pushing a version tag (e.g. v1.2.0) builds etali for Linux, macOS and Windows
+# and publishes the binaries as a GitHub release, which `etali --update` downloads.
+# The tag must match the version in CMakeLists.txt.
+# Running it manually (Actions tab -> Run workflow) only builds, without releasing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # vcpkg commit that curl/jsoncpp are built from (static libraries)
+  VCPKG_COMMIT: fe091f932f6acbd44973fea03b0e0169208067fe
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # oldest supported glibc is the build machine's (2.35)
+          - os: ubuntu-22.04
+            triplet: x64-linux
+            asset: etali-linux-x86_64
+          - os: macos-14
+            triplet: arm64-osx
+            asset: etali-macos-arm64
+          - os: windows-2022
+            triplet: x64-windows-static
+            asset: etali-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --quiet "$VCPKG_COMMIT"
+          mkdir -p "$RUNNER_TEMP/vcpkg-cache"
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DETALI_STATIC=ON
+          -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Check version matches tag
+        run: |
+          bin=build/etali
+          [ -f build/Release/etali.exe ] && bin=build/Release/etali.exe
+          "$bin" --version
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            "$bin" --version | tr -d '\r' | grep -qxF "Etali $GITHUB_REF_NAME"
+          fi
+          cp "$bin" "${{ matrix.asset }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

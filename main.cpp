@@ -1,53 +1,184 @@
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include "fetch/fetch.hpp"
 #include "parse/parse_json.hpp"
 #include "cli/help.hpp"
+#include "cli/render.hpp"
+#include "cli/term.hpp"
+#include "cli/update.hpp"
+
+#ifdef _WIN32
+#define popen _popen
+#define pclose _pclose
+const char* DEFAULT_PAGER = "more";
+#else
+#include <sys/wait.h>
+const char* DEFAULT_PAGER = "less";
+#endif
+
+// Width of the card image, in terminal columns
+const int IMAGE_COLS = 30;
+const int MAX_BOX_WIDTH = 70;
+// Searches with more results than this are paged as text, without images
+const size_t MAX_SEARCH_IMAGES = 10;
 
 
 void print_version() {
     std::cout << "Etali v" << VERSION << std::endl;
 }
 
-void open_vim(const std::string &data) {
-    // input long ahh response from api into a file and
-    // open it in vim for the user
-    // Errors are encoded with "ERROR:" prefix; print them directly instead of opening vim
-    if (data.rfind("ERROR:", 0) == 0) {
-        std::cout << data << std::endl;
+// Shows long output through $PAGER (or less/more). Prints directly when
+// stdout is not a terminal, or when the pager can't be started.
+void show_paged(const std::string &data) {
+    if (!stdout_is_tty()) {
+        std::cout << data;
         return;
     }
 
-    FILE* vim = popen("vim -MR -", "w");
-    
-    if (vim) {
-        fputs(data.c_str(), vim);
-        pclose(vim);
+    const char* env_pager = std::getenv("PAGER");
+    std::string pager = (env_pager && *env_pager) ? env_pager : DEFAULT_PAGER;
+
+#ifndef _WIN32
+    // like git: -F exit if it fits on one screen, -R keep colors, -X don't clear the screen
+    setenv("LESS", "FRX", 0);
+#endif
+
+    FILE* p = popen(pager.c_str(), "w");
+    if (!p) {
+        std::cout << data;
+        return;
     }
+
+    fputs(data.c_str(), p);
+    int status = pclose(p);
+
+#ifndef _WIN32
+    // 127: the shell couldn't find the pager command
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
+        std::cout << data;
+    }
+#else
+    (void)status;
+#endif
 }
 
-void print_random_commander() {
-    std::string response = fetch_random_commander("");
-    
+bool is_fetch_error(const std::string &response) {
+    if (response.rfind("ERROR:", 0) == 0) {
+        std::cerr << "error: network request failed:" << response.substr(6) << std::endl;
+        return true;
+    }
+    return false;
+}
+
+int box_width(int available) {
+    return std::max(30, std::min(MAX_BOX_WIDTH, available));
+}
+
+// Image URL of the card (front face for double-faced cards), or "" if unavailable
+std::string image_url(const ScryfallCard &card, const std::string &size) {
+    const auto *uris = &card.image_uris;
+    if (uris->empty() && !card.card_faces.empty()) uris = &card.card_faces[0].image_uris;
+    auto url = uris->find(size);
+    return url == uris->end() ? "" : url->second;
+}
+
+// Downloads and decodes the images of all cards in parallel. Cards whose image
+// couldn't be loaded get an empty Image.
+std::vector<Image> load_images(const std::vector<ScryfallCard> &cards) {
+    // JPEGs are ~10x smaller than Scryfall's PNGs. "normal" is 488px wide,
+    // use "large" (672px) when the image covers more pixels than that.
+    std::string size = term_size().cell_w * IMAGE_COLS > 488 ? "large" : "normal";
+
+    std::vector<std::string> urls;
+    for (const auto &card : cards) urls.push_back(image_url(card, size));
+    std::vector<std::string> data = fetch_images(urls);
+
+    std::vector<Image> images(cards.size());
+    for (size_t i = 0; i < cards.size(); ++i) decode_image(data[i], images[i]);
+    return images;
+}
+
+// Prints the card box, with the card image to its left (or above it, when
+// the terminal is too narrow). Text only if `image` is empty.
+void print_card(const ScryfallCard &card, const Image &image) {
+    TermSize term = term_size();
+    int img_w = image.width, img_h = image.height;
+
+    if (img_w == 0) {
+        for (const auto &line : render_card(card, box_width(term.cols), use_color())) {
+            std::cout << line << '\n';
+        }
+        return;
+    }
+
+    // rows needed to keep the image's aspect ratio (assume 1:2 cells if unknown)
+    int cell_w = term.cell_w > 0 ? term.cell_w : 1;
+    int cell_h = term.cell_h > 0 ? term.cell_h : 2;
+    int img_rows = (int)((long long)IMAGE_COLS * cell_w * img_h / ((long long)img_w * cell_h)) + 1;
+
+    int available = term.cols - IMAGE_COLS - 2;
+    bool side_by_side = available >= 40;
+    std::vector<std::string> lines = render_card(card, box_width(side_by_side ? available : term.cols), use_color());
+
+    // reserve the rows first so scrolling doesn't happen while the image is drawn
+    int height = side_by_side ? std::max(img_rows, (int)lines.size()) : img_rows;
+    std::cout << std::string(height, '\n') << "\x1b[" << height << "A";
+    kitty_print_image(image, IMAGE_COLS, img_rows);
+
+    if (side_by_side) {
+        for (const auto &line : lines) {
+            std::cout << "\x1b[" << IMAGE_COLS + 2 << "C" << line << '\n';
+        }
+        std::cout << std::string(height - lines.size(), '\n');
+    } else {
+        std::cout << std::string(height, '\n');
+        for (const auto &line : lines) std::cout << line << '\n';
+    }
+    std::cout << std::flush;
+}
+
+int print_random_commander(bool images) {
+    std::string response = fetch_random_commander();
+    if (is_fetch_error(response)) return 1;
+
     ScryfallCard card_object = parse_json(response);
-    
-    std::cout << card_to_string(card_object) << std::endl;
+    if (card_object.name.empty()) return 1;
+
+    print_card(card_object, images ? load_images({card_object})[0] : Image{});
+    return 0;
 }
 
-std::string print_search(std::string query) {
+int print_search(std::string query, bool images) {
     std::string response = fetch_search(query);
-    
+    if (is_fetch_error(response)) return 1;
+
     std::vector<ScryfallCard> card_list = parse_multiple(response);
-    
-    std::string output;
-    
-    for (const auto& card: card_list){
-        output += "---------------------------------------------------------------------------\n";
-        output += card_to_string(card) + "\n";
+    if (card_list.empty()) return 1;
+
+    // a few results: print them with images
+    if (images && card_list.size() <= MAX_SEARCH_IMAGES) {
+        std::vector<Image> card_images = load_images(card_list);
+        for (size_t i = 0; i < card_list.size(); ++i) {
+            print_card(card_list[i], card_images[i]);
+            std::cout << '\n';
+        }
+        return 0;
     }
-    output += "---------------------------------------------------------------------------\n";
 
-    return output;
+    std::string output;
+    int width = box_width(term_size().cols);
+    for (const auto& card: card_list){
+        for (const auto &line : render_card(card, width, use_color())) {
+            output += line + "\n";
+        }
+        output += "\n";
+    }
 
+    show_paged(output);
+    return 0;
 }
 
 std::string clean_search(const std::string &query){
@@ -67,13 +198,26 @@ std::string clean_search(const std::string &query){
 }
 
 int main(int argc, char* argv[]) {
-    
-    if (argc <= 1){
-        print_random_commander();
-        return 0;
+    term_init();
+    remove_old_binary();
+
+    bool images = true;
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--no-images") {
+            images = false;
+        } else {
+            args.push_back(arg);
+        }
+    }
+    images = images && stdout_is_tty() && kitty_graphics_supported();
+
+    if (args.empty()){
+        return print_random_commander(images);
     }
     
-    std::string command = argv[1];
+    std::string command = args[0];
     
     if (command == "-h" || command == "--help"){
         print_help();
@@ -83,16 +227,18 @@ int main(int argc, char* argv[]) {
         print_version();
         return 0;
 
+    } else if (command == "-u" || command == "--update"){
+        return self_update();
+
     } else if(command == "-s" || command == "--search"){
-        if (argc <=2){
+        if (args.size() < 2){
             std::cout << "error: missing args" << std::endl << "  try: etali --help";
             return 1;
-        } else if (argc > 3){
+        } else if (args.size() > 2){
             std::cout << "error: too many args" << std::endl << "  usage: use quotes when your query has many args";
             return 1;
         } else {
-            open_vim(print_search(clean_search(argv[2])));
-            return 0;
+            return print_search(clean_search(args[1]), images);
         }
 
     } else {

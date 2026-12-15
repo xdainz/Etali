@@ -1,32 +1,28 @@
-CFLAGS = -lcurl -ljsoncpp
-DEPENDENCIES = jsoncpp curl gcc-libs glibc vim
+# Convenience wrapper around CMake (Linux/macOS). On Windows use cmake directly.
+BUILD_DIR = build
+PREFIX ?= /usr/local
 
 all: etali
 
-etali: main.o fetch.o parse_json.o help.o
-	@echo "Compiling etali"
-	g++ $(CFLAGS) main.o fetch.o parse_json.o help.o -o etali
+etali:
+	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$(PREFIX)
+	cmake --build $(BUILD_DIR)
+	cp $(BUILD_DIR)/etali etali
 
-main.o: main.cpp
-	@echo "Compiling main file"
-	g++ $(CFLAGS) -c main.cpp
-
-fetch.o: fetch/fetch.cpp
-	@echo "Compiling fetch"
-	g++ $(CFLAGS) -c fetch/fetch.cpp
-
-parse_json.o: parse/parse_json.cpp
-	@echo "Compiling json parser"
-	g++ $(CFLAGS) -c parse/parse_json.cpp
-
-help.o: cli/help.cpp
-	@echo "Compiling cli help"
-	g++ $(CFLAGS) -c cli/help.cpp
+install: etali
+	cmake --install $(BUILD_DIR) --prefix $(DESTDIR)$(PREFIX)
 
 prepare:
 	@echo "Installing dependencies..."
-	sudo pacman -S --needed --noconfirm  $(DEPENDENCIES)
+	@if command -v dnf >/dev/null; then sudo dnf install -y gcc-c++ cmake libcurl-devel jsoncpp-devel; \
+	elif command -v apt-get >/dev/null; then sudo apt-get install -y g++ cmake libcurl4-openssl-dev libjsoncpp-dev; \
+	elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm gcc cmake curl jsoncpp; \
+	elif command -v zypper >/dev/null; then sudo zypper install -y gcc-c++ cmake libcurl-devel jsoncpp-devel; \
+	elif command -v brew >/dev/null; then brew install cmake curl jsoncpp pkg-config; \
+	else echo "Unknown package manager: install a C++17 compiler, cmake, libcurl and jsoncpp"; exit 1; fi
 
 clean:
 	@echo "Cleaning..."
-	rm etali *.o
+	rm -rf $(BUILD_DIR) etali
+
+.PHONY: all etali install prepare clean

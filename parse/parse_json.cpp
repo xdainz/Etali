@@ -1,44 +1,48 @@
 #include "parse_json.hpp"
 
-ScryfallCard parse_json(const std::string &raw) {
-
+// Parses raw JSON into root. Prints an error and returns false if the
+// response is not valid JSON or is a Scryfall error object.
+static bool parse_root(const std::string &raw, Json::Value &root) {
     Json::CharReaderBuilder b;
     std::string errs;
-    Json::Value root;
     std::unique_ptr<Json::CharReader> reader(b.newCharReader());
     bool ok =
         reader->parse(raw.c_str(), raw.c_str() + raw.size(), &root, &errs);
 
     if (!ok) {
-        std::cout << "ERROR: Unexpected response:  " << raw << std::endl;
-        std::cerr << "Failed to parse JSON: " << errs << std::endl;
+        std::cerr << "error: unexpected response from Scryfall: " << errs << std::endl;
+        return false;
     }
 
-    if (root.isObject() && root.isMember("object") &&
-        root["object"].asString() == "card") {
-        ScryfallCard card = parse_card(root);
-        return card;
+    if (root.isObject() && root["object"].asString() == "error") {
+        std::cerr << "error: " << root["details"].asString() << std::endl;
+        return false;
     }
 
+    return true;
+}
+
+ScryfallCard parse_json(const std::string &raw) {
+    Json::Value root;
+    if (!parse_root(raw, root)) {
+        return {};
+    }
+
+    if (root.isObject() && root["object"].asString() == "card") {
+        return parse_card(root);
+    }
+
+    std::cerr << "error: unexpected response from Scryfall" << std::endl;
     return {};
 }
 
 std::vector<ScryfallCard> parse_multiple(const std::string &raw) {
-
-    Json::CharReaderBuilder b;
-    std::string errs;
     Json::Value root;
-    std::unique_ptr<Json::CharReader> reader(b.newCharReader());
-    bool ok =
-        reader->parse(raw.c_str(), raw.c_str() + raw.size(), &root, &errs);
-
-    if (!ok) {
-        std::cerr << "Failed to parse JSON: " << errs << std::endl;
+    if (!parse_root(raw, root)) {
         return {};
     }
 
-    if (root.isObject() && root.isMember("object") &&
-        root["object"].asString() == "list") {
+    if (root.isObject() && root["object"].asString() == "list") {
 
         std::vector<ScryfallCard> card_list;
         const Json::Value &data = root["data"];
@@ -50,6 +54,6 @@ std::vector<ScryfallCard> parse_multiple(const std::string &raw) {
         return card_list;
     }
 
-    std::cerr << "Unexpected non-list JSON response in parse_multiple" << std::endl;
+    std::cerr << "error: unexpected response from Scryfall" << std::endl;
     return {};
 }

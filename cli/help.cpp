@@ -1,6 +1,6 @@
 #include "help.hpp"
 
-const std::string VERSION = "1.1.0";
+const std::string VERSION = ETALI_VERSION;
 
 struct Command {
     std::string name;
@@ -13,10 +13,12 @@ void print_help() {
         {"", "Get a random commander"},
         {"{-h --help}", "Print this help message"},
         {"{-v --version}", "Print version information"},
+        {"{-u --update}", "Update to the latest release"},
         {"{-s --search} <query>", "Search for a card"},
+        {"--no-images", "Don't show card images"},
     };
 
-    std::cout << "usage:\tetali <operation>" << std::endl;
+    std::cout << "usage:\tetali [--no-images] <operation>" << std::endl;
     std::cout << "operations:" << std::endl;
     
     const int name_column_width = 30;
