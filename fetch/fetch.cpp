@@ -60,11 +60,11 @@ static void set_common_options(CURL *curl){
 }
 
 // Performs a GET request. Scryfall error responses (404, 429, ...) are JSON
-// bodies and are returned as-is; only network failures become "ERROR:" strings.
-static std::string fetch(const std::string &url){
+// bodies and are returned as-is; only network failures set the error.
+static Response fetch(const std::string &url){
     CURL* curl = curl_easy_init();
     if(!curl){
-        return "ERROR: could not initialize curl";
+        return {"", "could not initialize curl"};
     }
 
     struct curl_slist *headers = NULL;
@@ -85,21 +85,28 @@ static std::string fetch(const std::string &url){
     curl_easy_cleanup(curl);
 
     if(res != CURLE_OK){
-        return std::string("ERROR: ") + curl_easy_strerror(res);
+        return {"", curl_easy_strerror(res)};
     }
 
-    return response_body;
+    return {response_body, ""};
 }
 
-std::string fetch_search(const std::string &query){
+Response fetch_search(const std::string &query){
     return fetch(BASE_URL + "search?q=" + query);
 }
 
-std::string fetch_random_commander(){
+Response fetch_scryfall(const std::string &url){
+    if(url.rfind("https://api.scryfall.com/", 0) != 0){
+        return {"", "refusing to fetch a URL outside Scryfall's API"};
+    }
+    return fetch(url);
+}
+
+Response fetch_random_commander(){
     return fetch(BASE_URL + "random?q=is%3Acommander");
 }
 
-std::string fetch_latest_release(){
+Response fetch_latest_release(){
     return fetch(ETALI_RELEASES_API);
 }
 
