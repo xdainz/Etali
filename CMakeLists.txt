@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(etali VERSION 1.2.0 LANGUAGES C CXX)
+project(etali VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,6 +52,8 @@ endif()
 if(WIN32)
     # windows.h (also pulled in by curl.h) defines min/max macros that break std::min/std::max
     target_compile_definitions(etali PRIVATE NOMINMAX)
+    # MSVC deprecates getenv in favor of _dupenv_s; read-only use is fine
+    target_compile_definitions(etali PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 target_link_libraries(etali PRIVATE CURL::libcurl ${JSONCPP_TARGET})
 if(ETALI_STATIC AND NOT MSVC AND NOT APPLE)

@@ -127,7 +127,7 @@ static std::string version_output(const fs::path &binary) {
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     si.hStdOutput = write_end;
-    si.hStdError = write_end;
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE); // only stdout is compared
     PROCESS_INFORMATION pi = {};
     // Windows paths can't contain '"', so quoting is enough for CommandLineToArgvW
     std::wstring command = L"\"" + binary.wstring() + L"\" --version";
@@ -150,7 +150,7 @@ static std::string version_output(const fs::path &binary) {
 #else
     std::string escaped;
     for (char c : binary.string()) escaped += c == '\'' ? std::string("'\\''") : std::string(1, c);
-    std::string command = "'" + escaped + "' --version 2>&1";
+    std::string command = "'" + escaped + "' --version"; // stderr goes to the terminal, only stdout is compared
     FILE *p = popen(command.c_str(), "r");
     if (!p) return "";
     std::string output;
@@ -183,22 +183,23 @@ static const char *PERMISSION_HINT = "try: sudo etali --update";
 #endif
 
 int self_update() {
-    std::string response = fetch_latest_release();
-    if (response.rfind("ERROR:", 0) == 0) {
-        std::cerr << "error: could not check for updates:" << response.substr(6) << std::endl;
+    Response response = fetch_latest_release();
+    if (!response.error.empty()) {
+        std::cerr << "error: could not check for updates: " << response.error << std::endl;
         return 1;
     }
 
     Json::Value release;
     Json::CharReaderBuilder builder;
     std::string errs;
-    std::istringstream stream(response);
+    std::istringstream stream(response.body);
     if (!Json::parseFromStream(builder, stream, &release, &errs) || !release.isObject()) {
         std::cerr << "error: unexpected response from GitHub" << std::endl;
         return 1;
     }
     if (!release["tag_name"].isString()) {
         std::string message = release["message"].isString() ? printable(release["message"].asString()) : "";
+        if (message.empty()) message = "unexpected response";
         if (message == "Not Found") {
             std::cerr << "error: no etali release has been published yet" << std::endl;
         } else {

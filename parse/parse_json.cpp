@@ -120,7 +120,8 @@ ScryfallCard parse_json(const std::string &raw) {
     return {};
 }
 
-std::vector<ScryfallCard> parse_multiple(const std::string &raw) {
+std::vector<ScryfallCard> parse_multiple(const std::string &raw, std::string &next_page) {
+    next_page.clear();
     Json::Value root;
     if (!parse_root(raw, root)) {
         return {};
@@ -133,6 +134,10 @@ std::vector<ScryfallCard> parse_multiple(const std::string &raw) {
 
         for (const auto &cardJson : data) {
             card_list.push_back(parse_card(cardJson));
+        }
+
+        if (root["has_more"].isBool() && root["has_more"].asBool()) {
+            next_page = str(root, "next_page");
         }
 
         return card_list;

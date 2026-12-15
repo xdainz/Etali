@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <thread>
 #include "fetch/fetch.hpp"
 #include "parse/parse_json.hpp"
 #include "cli/help.hpp"
@@ -13,7 +15,8 @@
 #ifdef _WIN32
 #define popen _popen
 #define pclose _pclose
-const char* DEFAULT_PAGER = "more";
+// no default pager: `more` garbles colors and box drawing, and the terminal has scrollback
+const char* DEFAULT_PAGER = nullptr;
 #else
 #include <sys/wait.h>
 const char* DEFAULT_PAGER = "less";
@@ -30,23 +33,24 @@ void print_version() {
     std::cout << "Etali v" << VERSION << std::endl;
 }
 
-// Shows long output through $PAGER (or less/more). Prints directly when
-// stdout is not a terminal, or when the pager can't be started.
+// Shows long output through $PAGER (or less). Prints directly when stdout is
+// not a terminal, when there's no pager (Windows without $PAGER), or when the
+// pager can't be started.
 void show_paged(const std::string &data) {
-    if (!stdout_is_tty()) {
+    const char* env_pager = std::getenv("PAGER");
+    const char* pager = (env_pager && *env_pager) ? env_pager : DEFAULT_PAGER;
+
+    if (!stdout_is_tty() || !pager) {
         std::cout << data;
         return;
     }
-
-    const char* env_pager = std::getenv("PAGER");
-    std::string pager = (env_pager && *env_pager) ? env_pager : DEFAULT_PAGER;
 
 #ifndef _WIN32
     // like git: -F exit if it fits on one screen, -R keep colors, -X don't clear the screen
     setenv("LESS", "FRX", 0);
 #endif
 
-    FILE* p = popen(pager.c_str(), "w");
+    FILE* p = popen(pager, "w");
     if (!p) {
         std::cout << data;
         return;
@@ -65,9 +69,9 @@ void show_paged(const std::string &data) {
 #endif
 }
 
-bool is_fetch_error(const std::string &response) {
-    if (response.rfind("ERROR:", 0) == 0) {
-        std::cerr << "error: network request failed:" << response.substr(6) << std::endl;
+bool is_fetch_error(const Response &response) {
+    if (!response.error.empty()) {
+        std::cerr << "error: network request failed: " << response.error << std::endl;
         return true;
     }
     return false;
@@ -95,10 +99,9 @@ std::vector<Image> load_images(const std::vector<ScryfallCard> &cards) {
 
     std::vector<std::string> urls;
     for (const auto &card : cards) urls.push_back(image_url(card, size));
-    std::vector<std::string> data = fetch_images(urls);
-
+    // decode each image as soon as it arrives, while the others download
     std::vector<Image> images(cards.size());
-    for (size_t i = 0; i < cards.size(); ++i) decode_image(data[i], images[i], width);
+    fetch_images(urls, [&](size_t i, const std::string &data) { decode_image(data, images[i], width); });
     return images;
 }
 
@@ -144,22 +147,43 @@ void print_card(const ScryfallCard &card, const Image &image) {
 }
 
 int print_random_commander(bool images) {
-    std::string response = fetch_random_commander();
+    Response response = fetch_random_commander();
     if (is_fetch_error(response)) return 1;
 
-    ScryfallCard card_object = parse_json(response);
+    ScryfallCard card_object = parse_json(response.body);
     if (card_object.name.empty()) return 1;
 
     print_card(card_object, images ? load_images({card_object})[0] : Image{});
     return 0;
 }
 
+// Scryfall pages have 175 cards: show at most 1750 results
+const int MAX_SEARCH_PAGES = 10;
+
 int print_search(std::string query, bool images) {
-    std::string response = fetch_search(query);
+    Response response = fetch_search(query);
     if (is_fetch_error(response)) return 1;
 
-    std::vector<ScryfallCard> card_list = parse_multiple(response);
+    std::string next_page;
+    std::vector<ScryfallCard> card_list = parse_multiple(response.body, next_page);
     if (card_list.empty()) return 1;
+
+    for (int page = 1; !next_page.empty(); ++page) {
+        if (page == MAX_SEARCH_PAGES) {
+            std::cerr << "note: too many results, showing the first " << card_list.size() << std::endl;
+            break;
+        }
+        // Scryfall asks for 50-100 ms between requests
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::vector<ScryfallCard> more;
+        response = fetch_scryfall(next_page);
+        if (!is_fetch_error(response)) more = parse_multiple(response.body, next_page);
+        if (more.empty()) {
+            std::cerr << "warning: could not load all results, showing the first " << card_list.size() << std::endl;
+            break;
+        }
+        card_list.insert(card_list.end(), more.begin(), more.end());
+    }
 
     // a few results: print them with images
     if (images && card_list.size() <= MAX_SEARCH_IMAGES) {
