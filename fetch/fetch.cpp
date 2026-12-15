@@ -11,8 +11,10 @@ static const char *USER_AGENT = "Etali/" ETALI_VERSION;
 #ifndef ETALI_RELEASES_API
 #define ETALI_RELEASES_API "https://api.github.com/repos/xdainz/Etali/releases/latest"
 #define ETALI_PROTOCOLS "https"
+#define ETALI_PROTOCOL_BITS CURLPROTO_HTTPS
 #else
 #define ETALI_PROTOCOLS "http,https"
+#define ETALI_PROTOCOL_BITS (CURLPROTO_HTTP | CURLPROTO_HTTPS)
 #endif
 
 static size_t write_callback(void *contents, size_t size, size_t nmemb, void *userp){
@@ -27,8 +29,14 @@ static void set_common_options(CURL *curl){
     curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+#if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, ETALI_PROTOCOLS);
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, ETALI_PROTOCOLS);
+#else
+    // libcurl < 7.85 (e.g. Ubuntu 22.04) only has the older bitmask options
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, (long)ETALI_PROTOCOL_BITS);
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, (long)ETALI_PROTOCOL_BITS);
+#endif
     // CA certificates: libcurl doesn't read SSL_CERT_FILE / CURL_CA_BUNDLE
     // itself, so honor them here. Otherwise, release binaries for Linux & co
     // bundle their own OpenSSL, which doesn't know where this system keeps its
