@@ -95,10 +95,9 @@ std::vector<Image> load_images(const std::vector<ScryfallCard> &cards) {
 
     std::vector<std::string> urls;
     for (const auto &card : cards) urls.push_back(image_url(card, size));
-    std::vector<std::string> data = fetch_images(urls);
-
+    // decode each image as soon as it arrives, while the others download
     std::vector<Image> images(cards.size());
-    for (size_t i = 0; i < cards.size(); ++i) decode_image(data[i], images[i], width);
+    fetch_images(urls, [&](size_t i, const std::string &data) { decode_image(data, images[i], width); });
     return images;
 }
 

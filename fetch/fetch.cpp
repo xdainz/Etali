@@ -124,13 +124,14 @@ bool download(const std::string &url, std::string &body){
     return res == CURLE_OK && status == 200;
 }
 
-// Downloads all images in parallel.
-// Failed downloads are returned as empty strings.
-std::vector<std::string> fetch_images(const std::vector<std::string> &urls){
+// Downloads all images in parallel, calling done(i, body) for urls[i] as soon
+// as it finishes. Failed downloads are passed as empty strings.
+void fetch_images(const std::vector<std::string> &urls,
+                  const std::function<void(size_t, const std::string&)> &done){
     std::vector<std::string> bodies(urls.size());
     std::vector<CURL*> handles;
     CURLM *multi = curl_multi_init();
-    if(!multi) return bodies;
+    if(!multi) return;
 
     for(size_t i = 0; i < urls.size(); ++i){
         if(urls[i].empty()) continue;
@@ -150,26 +151,26 @@ std::vector<std::string> fetch_images(const std::vector<std::string> &urls){
     int running = 0;
     do {
         curl_multi_perform(multi, &running);
+
+        CURLMsg *msg;
+        int remaining;
+        while((msg = curl_multi_info_read(multi, &remaining))){
+            if(msg->msg != CURLMSG_DONE) continue;
+            void *index;
+            long status = 0;
+            curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &index);
+            curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &status);
+            std::string &body = bodies[(size_t)index];
+            if(msg->data.result != CURLE_OK || status != 200) body.clear();
+            done((size_t)index, body);
+        }
+
         if(running) curl_multi_poll(multi, NULL, 0, 1000, NULL);
     } while(running);
-
-    CURLMsg *msg;
-    int remaining;
-    while((msg = curl_multi_info_read(multi, &remaining))){
-        if(msg->msg != CURLMSG_DONE) continue;
-        void *index;
-        long status = 0;
-        curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &index);
-        curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &status);
-        if(msg->data.result != CURLE_OK || status != 200){
-            bodies[(size_t)index].clear();
-        }
-    }
 
     for(CURL *curl : handles){
         curl_multi_remove_handle(multi, curl);
         curl_easy_cleanup(curl);
     }
     curl_multi_cleanup(multi);
-    return bodies;
 }
