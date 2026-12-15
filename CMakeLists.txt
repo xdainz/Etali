@@ -41,6 +41,11 @@ add_executable(etali
 )
 
 target_compile_definitions(etali PRIVATE ETALI_VERSION="${PROJECT_VERSION}")
+if(MSVC)
+    target_compile_options(etali PRIVATE /W3)
+else()
+    target_compile_options(etali PRIVATE -Wall -Wextra)
+endif()
 if(WIN32)
     # windows.h (also pulled in by curl.h) defines min/max macros that break std::min/std::max
     target_compile_definitions(etali PRIVATE NOMINMAX)

@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #include <io.h>
@@ -19,6 +21,8 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG
+// Scryfall's largest images are 745x1040; reject decompression bombs
+#define STBI_MAX_DIMENSIONS 4096
 #include "../third_party/stb_image.h"
 
 static bool vt_enabled = true;
@@ -66,6 +70,8 @@ TermSize term_size() {
         size.rows = ws.ws_row;
         size.cell_w = ws.ws_xpixel / ws.ws_col;
         size.cell_h = ws.ws_ypixel / ws.ws_row;
+        // the cell size is only useful when both dimensions are known
+        if (size.cell_w == 0 || size.cell_h == 0) size.cell_w = size.cell_h = 0;
     }
 #endif
     return size;
@@ -108,7 +114,40 @@ static void round_corners(Image &image) {
     }
 }
 
-bool decode_image(const std::string &data, Image &image) {
+// Shrinks the image to `width` pixels (height proportional), averaging the
+// source pixels that fall into each destination pixel.
+static void downscale(Image &image, int width) {
+    const int w = image.width, h = image.height;
+    const int height = std::max(1, (int)((long long)h * width / w));
+    std::string out((size_t)width * height * 4, '\0');
+    const unsigned char* src = (const unsigned char*)image.rgba.data();
+
+    // first source column of each destination column
+    std::vector<int> xs(width + 1);
+    for (int X = 0; X <= width; ++X) xs[X] = (int)((long long)X * w / width);
+
+    for (int Y = 0; Y < height; ++Y) {
+        int y0 = (int)((long long)Y * h / height), y1 = (int)((long long)(Y + 1) * h / height);
+        for (int X = 0; X < width; ++X) {
+            int x0 = xs[X], x1 = xs[X + 1];
+            unsigned sum[4] = {0, 0, 0, 0};
+            for (int y = y0; y < y1; ++y) {
+                const unsigned char* p = src + ((size_t)y * w + x0) * 4;
+                for (int x = x0; x < x1; ++x, p += 4) {
+                    for (int k = 0; k < 4; ++k) sum[k] += p[k];
+                }
+            }
+            unsigned count = (unsigned)((y1 - y0) * (x1 - x0));
+            for (int k = 0; k < 4; ++k) out[((size_t)Y * width + X) * 4 + k] = (char)(sum[k] / count);
+        }
+    }
+
+    image.width = width;
+    image.height = height;
+    image.rgba = std::move(out);
+}
+
+bool decode_image(const std::string &data, Image &image, int max_width) {
     if (data.empty()) return false;
     int channels;
     unsigned char* pixels = stbi_load_from_memory((const unsigned char*)data.data(), (int)data.size(),
@@ -116,6 +155,7 @@ bool decode_image(const std::string &data, Image &image) {
     if (!pixels) return false;
     image.rgba.assign((const char*)pixels, (size_t)image.width * image.height * 4);
     stbi_image_free(pixels);
+    if (max_width > 0 && image.width > max_width) downscale(image, max_width);
     round_corners(image);
     return true;
 }
@@ -147,6 +187,7 @@ void kitty_print_image(const Image &image, int cols, int rows) {
     const std::string data = base64(image.rgba);
     const size_t chunk = 4096;
     std::string out;
+    out.reserve(data.size() + (data.size() / chunk + 1) * 16 + 128);
 
     for (size_t i = 0; i < data.size(); i += chunk) {
         bool more = i + chunk < data.size();
@@ -157,7 +198,7 @@ void kitty_print_image(const Image &image, int cols, int rows) {
                    ",q=2,C=1,c=" + std::to_string(cols) + ",r=" + std::to_string(rows) + ",";
         }
         out += more ? "m=1;" : "m=0;";
-        out += data.substr(i, chunk);
+        out.append(data, i, chunk);
         out += "\x1b\\";
     }
 

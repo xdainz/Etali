@@ -23,8 +23,9 @@ struct Image {
 };
 
 bool kitty_graphics_supported();
-// Decodes JPEG/PNG data into RGBA pixels, with the card's rounded corners transparent
-bool decode_image(const std::string &data, Image &image);
+// Decodes JPEG/PNG data into RGBA pixels, with the card's rounded corners transparent.
+// Images wider than `max_width` pixels are downscaled to it (0: keep the size).
+bool decode_image(const std::string &data, Image &image, int max_width = 0);
 // Draws an image at the cursor using the kitty graphics protocol, scaled to
 // cols x rows cells. The cursor does not move.
 void kitty_print_image(const Image &image, int cols, int rows);
