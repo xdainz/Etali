@@ -64,8 +64,8 @@ std::vector<std::string> wrap(const std::string &text, int width) {
 
 class Box {
 public:
-    Box(int width, bool color, int border_color)
-        : width(width), color(color), border_sgr("38;5;" + std::to_string(border_color)) {}
+    Box(int box_width, bool use_color, int border_color)
+        : width(box_width), color(use_color), border_sgr("38;5;" + std::to_string(border_color)) {}
 
     std::vector<std::string> lines;
 
