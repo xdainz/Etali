@@ -25,13 +25,6 @@ Update later with:
 etali --update
 ```
 
-### AUR
-
-```bash
-# Use yay or your choice of AUR helper
-yay -S etali
-```
-
 ## 🪛 Build
 
 Requires a C++17 compiler, CMake ≥ 3.16, libcurl and jsoncpp.
@@ -85,11 +78,3 @@ skipped inside tmux/screen.
 Searches with more than 10 results open in `$PAGER` as text (defaults to
 `less`, or `more` on Windows). When piped (`etali -s goblin > goblins.txt`),
 results are printed as plain text.
-
-## 📦 Releasing
-
-1. Bump the version in `CMakeLists.txt` (`project(etali VERSION x.y.z ...)`) and commit.
-2. Tag and push: `git tag -a vx.y.z -m "version x.y.z" && git push origin vx.y.z`
-
-The [release workflow](.github/workflows/release.yml) builds the binaries and
-publishes the GitHub release, after which `etali --update` picks it up.
