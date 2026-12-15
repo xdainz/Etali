@@ -64,7 +64,7 @@ std::vector<std::string> wrap(const std::string &text, int width) {
                 line.clear();
             }
             // a word wider than the line is split into line-sized pieces
-            while (display_width(word) > width) {
+            while (width > 0 && display_width(word) > width) {
                 size_t cut = byte_offset(word, width);
                 lines.push_back(word.substr(0, cut));
                 word.erase(0, cut);
