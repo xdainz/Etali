@@ -27,7 +27,7 @@ jobs:
           - os: ubuntu-22.04
             triplet: x64-linux
             asset: etali-linux-x86_64
-          - os: macos-14
+          - os: macos-15
             triplet: arm64-osx
             asset: etali-macos-arm64
           - os: windows-2022
