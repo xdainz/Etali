@@ -11,11 +11,19 @@ error() {
     exit 1
 }
 
-download() { # url, output file
+download() { # url, output file, [quiet]
     if command -v curl >/dev/null 2>&1; then
-        curl -fL --progress-bar -o "$2" "$1"
+        progress=--progress-bar
+        [ -n "${3:-}" ] && progress=-s
+        curl --proto '=https' --tlsv1.2 -fL "$progress" -o "$2" "$1"
     elif command -v wget >/dev/null 2>&1; then
-        wget -q --show-progress -O "$2" "$1"
+        # BusyBox and old GNU wget lack these flags (the URLs are https anyway)
+        help=$(wget --help 2>&1 || true)
+        flags=-q
+        case "$help" in *--https-only*) flags="$flags --https-only" ;; esac
+        case "$help" in *--show-progress*) [ -n "${3:-}" ] || flags="$flags --show-progress" ;; esac
+        # shellcheck disable=SC2086 # $flags is split on purpose
+        wget $flags -O "$2" "$1"
     else
         error "curl or wget is required"
     fi
@@ -36,13 +44,31 @@ main() {
     [ -w "$dir" ] || error "can't write to $dir (try: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo INSTALL_DIR=$dir sh)"
 
     tmp="$dir/.etali.download.$$"
-    trap 'rm -f "$tmp"' EXIT INT TERM
+    sums="$tmp.sums"
+    trap 'rm -f "$tmp" "$sums"' EXIT INT TERM
 
     echo "Downloading $asset..."
     download "https://github.com/$REPO/releases/latest/download/$asset" "$tmp" || error "download failed"
+
+    # older releases have no SHA256SUMS
+    if download "https://github.com/$REPO/releases/latest/download/SHA256SUMS" "$sums" quiet 2>/dev/null; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            actual=$(sha256sum "$tmp")
+        else
+            actual=$(shasum -a 256 "$tmp")
+        fi
+        expected=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$sums")
+        [ -n "$expected" ] && [ "${actual%% *}" = "$expected" ] || error "checksum mismatch for $asset"
+    else
+        echo "note: this release has no SHA256SUMS, skipping checksum verification"
+    fi
     chmod 755 "$tmp"
 
     version=$("$tmp" --version 2>/dev/null) || error "the downloaded binary doesn't run on this system"
+    case "$version" in
+        "Etali v"*) ;;
+        *) error "the downloaded file isn't etali" ;;
+    esac
     mv -f "$tmp" "$dir/etali"
     echo "Installed $version to $dir/etali"
 
