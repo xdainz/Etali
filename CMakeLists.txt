@@ -41,6 +41,10 @@ add_executable(etali
 )
 
 target_compile_definitions(etali PRIVATE ETALI_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+    # windows.h (also pulled in by curl.h) defines min/max macros that break std::min/std::max
+    target_compile_definitions(etali PRIVATE NOMINMAX)
+endif()
 target_link_libraries(etali PRIVATE CURL::libcurl ${JSONCPP_TARGET})
 if(ETALI_STATIC AND NOT MSVC AND NOT APPLE)
     target_link_options(etali PRIVATE -static-libstdc++ -static-libgcc)

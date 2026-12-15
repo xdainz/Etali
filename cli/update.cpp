@@ -12,7 +12,6 @@
 #include "../fetch/fetch.hpp"
 
 #ifdef _WIN32
-#define NOMINMAX
 #include <windows.h>
 #define popen _popen
 #define pclose _pclose

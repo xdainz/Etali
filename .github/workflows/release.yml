@@ -19,6 +19,8 @@ env:
 jobs:
   build:
     strategy:
+      # build every platform even if one fails, so all errors show up in one run
+      fail-fast: false
       matrix:
         include:
           # oldest supported glibc is the build machine's (2.35)
