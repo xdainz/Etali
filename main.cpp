@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <thread>
 #include "fetch/fetch.hpp"
 #include "parse/parse_json.hpp"
 #include "cli/help.hpp"
@@ -65,9 +67,9 @@ void show_paged(const std::string &data) {
 #endif
 }
 
-bool is_fetch_error(const std::string &response) {
-    if (response.rfind("ERROR:", 0) == 0) {
-        std::cerr << "error: network request failed:" << response.substr(6) << std::endl;
+bool is_fetch_error(const Response &response) {
+    if (!response.error.empty()) {
+        std::cerr << "error: network request failed: " << response.error << std::endl;
         return true;
     }
     return false;
@@ -144,22 +146,43 @@ void print_card(const ScryfallCard &card, const Image &image) {
 }
 
 int print_random_commander(bool images) {
-    std::string response = fetch_random_commander();
+    Response response = fetch_random_commander();
     if (is_fetch_error(response)) return 1;
 
-    ScryfallCard card_object = parse_json(response);
+    ScryfallCard card_object = parse_json(response.body);
     if (card_object.name.empty()) return 1;
 
     print_card(card_object, images ? load_images({card_object})[0] : Image{});
     return 0;
 }
 
+// Scryfall pages have 175 cards: show at most 1750 results
+const int MAX_SEARCH_PAGES = 10;
+
 int print_search(std::string query, bool images) {
-    std::string response = fetch_search(query);
+    Response response = fetch_search(query);
     if (is_fetch_error(response)) return 1;
 
-    std::vector<ScryfallCard> card_list = parse_multiple(response);
+    std::string next_page;
+    std::vector<ScryfallCard> card_list = parse_multiple(response.body, next_page);
     if (card_list.empty()) return 1;
+
+    for (int page = 1; !next_page.empty(); ++page) {
+        if (page == MAX_SEARCH_PAGES) {
+            std::cerr << "note: too many results, showing the first " << card_list.size() << std::endl;
+            break;
+        }
+        // Scryfall asks for 50-100 ms between requests
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::vector<ScryfallCard> more;
+        response = fetch_scryfall(next_page);
+        if (!is_fetch_error(response)) more = parse_multiple(response.body, next_page);
+        if (more.empty()) {
+            std::cerr << "warning: could not load all results, showing the first " << card_list.size() << std::endl;
+            break;
+        }
+        card_list.insert(card_list.end(), more.begin(), more.end());
+    }
 
     // a few results: print them with images
     if (images && card_list.size() <= MAX_SEARCH_IMAGES) {
